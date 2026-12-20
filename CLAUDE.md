@@ -9,6 +9,15 @@ runs it on a fresh machine.
 ## Running the install (bootstrap)
 
 You were started by `bootstrap.sh`, with `NONINTERACTIVE=1` and temporary passwordless sudo.
+Before handing off, it already asked the user for everything that needs a person: the computer
+name (exported as `COMPUTER_NAME`), a GitHub ssh key, App Store sign-in and, for `--home`, Full
+Disk Access. The user has likely walked away, so don't wait on them for anything else you can do.
+
+- Run the install in the background (`run_in_background`), with output going to
+  `~/Library/Logs/dotfiles-bootstrap/run-<n>.log`, so it survives this session being interrupted.
+- The session can be interrupted and resumed (re-running `bootstrap.sh` resumes it). After a
+  resume, check for a run still going (`pgrep -fl install.sh`) and read the newest log first.
+  Never start a second run while one is still going.
 
 - Run as the normal user, never as root. The scripts refuse root, and Homebrew, Scrypted and
   oh-my-zsh must run as the user. Use `sudo` only for the specific commands that need it.

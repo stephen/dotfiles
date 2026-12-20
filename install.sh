@@ -130,6 +130,12 @@ defaults write com.apple.finder FXPreferredViewStyle -string Nlsv
 # Keyboard
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 3 # Support tabbing between any controls.
 
+# Power: start up automatically after a power failure (System Settings → Energy). Desktops
+# only; laptops don't offer it.
+if pmset -g cap | grep -qw autorestart; then
+  run sudo pmset -a autorestart 1
+fi
+
 # Dock and Finder only pick up their settings on restart.
 killall Dock Finder 2>/dev/null
 
