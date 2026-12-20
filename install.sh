@@ -130,6 +130,36 @@ defaults write com.apple.finder FXPreferredViewStyle -string Nlsv
 # Keyboard
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 3 # Support tabbing between any controls.
 
+# Widgets: clear the stock Notification Center/desktop widgets (Calendar, Weather, Photos...).
+# Only when every widget there is a stock default, so a re-run leaves a customized set alone.
+NC_PREFS="$HOME/Library/Containers/com.apple.notificationcenterui/Data/Library/Preferences/com.apple.notificationcenterui"
+if [[ -f $NC_PREFS.plist ]] && /usr/bin/python3 -I - "$NC_PREFS.plist" <<'PY'
+import plistlib, sys
+DEFAULTS = {
+    "com.apple.iCal.CalendarWidgetExtension", "com.apple.weather.widget",
+    "com.apple.Photos.PhotosReliveWidget", "com.apple.reminders.WidgetExtension",
+    "com.apple.ScreenTimeWidgetApplication.ScreenTimeWidgetExtension",
+    "com.apple.stocks.widget", "com.apple.news.widget", "com.apple.tips.Widget",
+}
+def ids(o):  # bundle ids of widget extensions, nested in data-encoded plists
+    if isinstance(o, bytes):
+        try: yield from ids(plistlib.loads(o))
+        except Exception: pass
+    elif isinstance(o, dict):
+        for v in o.values(): yield from ids(v)
+    elif isinstance(o, list):
+        for v in o: yield from ids(v)
+    elif isinstance(o, str) and o.startswith("com.") and ("idget" in o or "Extension" in o):
+        yield o
+instances = plistlib.load(open(sys.argv[1], "rb")).get("widgets", {}).get("instances", [])
+sys.exit(0 if instances and all(set(ids(i)) & DEFAULTS for i in instances) else 1)
+PY
+then
+  echo "Removing the default widgets"
+  defaults write "$NC_PREFS" widgets '<dict><key>instances</key><array/><key>vers</key><integer>1</integer></dict>'
+  killall NotificationCenter chronod 2>/dev/null
+fi
+
 # Power: start up automatically after a power failure (System Settings → Energy). Desktops
 # only; laptops don't offer it.
 if pmset -g cap | grep -qw autorestart; then
@@ -165,7 +195,6 @@ run brew update
 run brew tap stripe/stripe-cli
 run brew trust stripe/stripe-cli
 run brew bundle -v --file=- <<-EOF
-  cask "unnaturalscrollwheels"
 
   tap "spotify/public"
   cask "spotify"
