@@ -3,6 +3,13 @@
 # Set the working directory to where the file is.
 cd "$(dirname "$0")" || return
 
+# Refuse to run as root: Homebrew won't install as root, and files in ~ would end up root-owned.
+# The script calls sudo itself where it needs to.
+if [[ $EUID -eq 0 ]]; then
+  echo "Don't run this as root or with sudo; run it as your normal user." >&2
+  exit 1
+fi
+
 case $(uname -s) in
 Darwin) OS=darwin ;;
 Linux) OS=linux ;;
@@ -14,6 +21,12 @@ run() {
   echo "$@" && "$@"
 }
 
+# Accept the Xcode license early; until it's accepted, git, clang and brew builds fail.
+# Only full Xcode has a license (xcodebuild fails with just the command line tools).
+if [[ $OS == darwin ]] && xcodebuild -version >/dev/null 2>&1; then
+  run sudo xcodebuild -license accept
+fi
+
 git config --global user.email "stephen@stephenwan.com"
 git config --global user.name "Stephen Wan"
 
@@ -21,8 +34,8 @@ if [[ ! -f ~/.ssh/id_rsa ]]; then
 	ssh-keygen -t rsa -b 4096 -C "stephen@stephenwan.com" -P "" -f ~/.ssh/id_rsa
 fi
 
-mkdir -p "$(dirname "$SSH_CONFIG_FILE")"
 SSH_CONFIG_FILE="$HOME/.ssh/config"
+mkdir -p "$(dirname "$SSH_CONFIG_FILE")"
 touch $SSH_CONFIG_FILE
 if ! grep -q "^AddKeysToAgent" "$SSH_CONFIG_FILE"; then
    temp_file=$(mktemp)
@@ -48,8 +61,6 @@ case $OS in
 darwin)
 echo Setting up mac defaults...
 # Pointer
-sudo xcodebuild -license accept
-
 defaults write -g com.apple.trackpad.scaling 0.875
 defaults write -g com.apple.mouse.scaling -1
 
@@ -69,17 +80,29 @@ defaults write NSGlobalDomain AppleKeyboardUIMode -int 3 # Support tabbing betwe
 
 # brew installation will also add basic xcode tools (git).
 echo Checking if brew installed...
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
 if ! which brew >/dev/null 2>&1; then
   echo Installing brew.
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install.sh)"
-  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> /Users/stephen/.zprofile
   eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
+if ! which brew >/dev/null 2>&1; then
+  echo "brew is still missing after install; stopping." >&2
+  exit 1
+fi
+if ! grep -qs 'brew shellenv' ~/.zprofile; then
+  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
 fi
 
 mkdir -p ~/bin/
 
 echo Installing apps from homebrew...
 run brew update
+# brew refuses formulae from third-party taps until they're trusted.
+run brew tap stripe/stripe-cli
+run brew trust stripe/stripe-cli
 run brew bundle -v --file=- <<-EOF
   cask "unnaturalscrollwheels"
 
@@ -90,7 +113,7 @@ run brew bundle -v --file=- <<-EOF
   cask "google-chrome"
 
   brew "lnav"
-  brew "ghostty"
+  cask "ghostty"
   brew "stripe/stripe-cli/stripe"
   brew "golang"
   brew "node"

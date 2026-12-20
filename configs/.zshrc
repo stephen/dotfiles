@@ -70,6 +70,9 @@ ZSH_THEME="robbyrussell"
 # Add wisely, as too many plugins slow down shell startup.
 plugins=(git fzf)
 
+# Machine-specific overrides (e.g. ZSH_THEME on the home server).
+[ -f ~/.zshrc.local ] && source ~/.zshrc.local
+
 source $ZSH/oh-my-zsh.sh
 
 
