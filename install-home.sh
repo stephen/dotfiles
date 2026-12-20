@@ -43,22 +43,13 @@ run brew bundle -v --file=- <<-EOF
   cask "plex-media-server"
 EOF
 
-# -n is no-clobber
-cp -n ./configs/.env.sample ~/.env
-read -r -p "Populate ~/.env with secrets. Press enter to begin..."
-vim ~/.env
-
-# pi-hole + wyze bridge
+# pi-hole
 echo Waiting for Docker to start...
 open -a Docker
 until docker info >/dev/null 2>&1; do sleep 3; done
 
 SERVER_IP=$(ipconfig getifaddr en0 || ipconfig getifaddr en1)
 export SERVER_IP
-set -a
-# shellcheck disable=SC1090
-source ~/.env
-set +a
 run docker compose -f ./configs/docker-compose.yml up -d
 
 # Only point DNS at pi-hole once it's actually answering, otherwise we lose DNS.
@@ -86,6 +77,11 @@ run brew tap homebrew-ffmpeg/ffmpeg
 run brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-fdk-aac
 run npm install -g --unsafe-perm homebridge-ring
 run npm install -g --unsafe-perm homebridge-xiaomi-roborock-vacuum@latest
+
+# scrypted (cameras -> HomeKit, etc.), installed natively as a launch agent with Scrypted's
+# own mac installer, not in Docker: HomeKit needs host networking, which Docker on mac lacks.
+# Safe to re-run; it reinstalls and restarts the service. Web UI: https://localhost:10443
+curl -fsSL https://raw.githubusercontent.com/koush/scrypted/main/install/local/install-scrypted-dependencies-mac.sh | bash
 
 # setup ssh
 open "x-apple.systempreferences:com.apple.preference.security"
