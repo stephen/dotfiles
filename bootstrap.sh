@@ -99,17 +99,13 @@ if [[ $TARGET == *--home* ]] && ! sudo systemsetup -getremotelogin 2>/dev/null |
   fi
 fi
 
-# Server (home): restarts must come back unattended. FileVault blocks that at the unlock screen,
-# and LaunchAgents/login items need automatic login. Both need the password, so do them now.
-if [[ $TARGET == *--home* ]]; then
-  if fdesetup isactive >/dev/null 2>&1; then
-    open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
-    read -r -p "Server: turn off FileVault (Privacy & Security → FileVault), then press enter... "
-  fi
-  if ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
-    open "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension"
-    read -r -p "Server: set Automatically log in as → $USER (Users & Groups), then press enter... "
-  fi
+# Server (home): services need someone logged in after a restart. With FileVault on, unlocking
+# it does that (over ssh from the LAN on macOS 26+); without it, automatic login does, and that
+# needs the password, so set it now.
+if [[ $TARGET == *--home* ]] && ! fdesetup isactive >/dev/null 2>&1 &&
+  ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
+  open "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension"
+  read -r -p "Server: set Automatically log in as → $USER (Users & Groups), then press enter... "
 fi
 
 echo "All set: handing off to Claude. Log in if it asks; after that you can walk away."

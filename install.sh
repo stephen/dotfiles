@@ -321,8 +321,12 @@ run npm install -g "$NPM_ALLOW" homebridge-xiaomi-roborock-vacuum@latest
 
 # scrypted (cameras -> HomeKit, etc.), installed natively as a launch agent with Scrypted's
 # own mac installer, not in Docker: HomeKit needs host networking, which Docker on mac lacks.
-# Safe to re-run; it reinstalls and restarts the service. Web UI: https://localhost:10443
-curl -fsSL https://raw.githubusercontent.com/koush/scrypted/main/install/local/install-scrypted-dependencies-mac.sh | bash
+# Web UI: https://localhost:10443
+# Only on first install: the installer reinstalls its pinned Node (sudo installer) and restarts
+# the service every time. Once installed, Scrypted updates itself from its web UI.
+if [[ ! -f ~/Library/LaunchAgents/app.scrypted.server.plist ]]; then
+  curl -fsSL https://raw.githubusercontent.com/koush/scrypted/main/install/local/install-scrypted-dependencies-mac.sh | bash
+fi
 
 # setup ssh
 # systemsetup needs Full Disk Access for the terminal running this script.
@@ -345,12 +349,55 @@ for app in "Plex Media Server" "Claude" "Google Chrome"; do
     run osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"/Applications/$app.app\", hidden:true}"
   fi
 done
-# Login items and LaunchAgents only start once someone logs in, and FileVault stops a restart
-# at the unlock screen. Both need the user's password, so they're manual.
-if fdesetup isactive >/dev/null 2>&1; then
-  echo "TODO: turn off FileVault (System Settings → Privacy & Security), or a restart waits at the unlock screen."
+# Remote Claude: a Remote Control server, kept running, so sessions from claude.ai/code or the
+# phone can work on this Mac and use its Chrome (via the Claude in Chrome extension, which has to
+# be signed in to the same account). launchd restarts it if it exits, e.g. after a long outage.
+# It runs in this repo: Claude never trusts ~, and bootstrap.sh's session accepts the trust
+# dialog here. Remote sessions start here but can work anywhere.
+RC_LABEL=com.dotfiles.claude-remote-control
+RC_PLIST="$HOME/Library/LaunchAgents/$RC_LABEL.plist"
+RC_TMP=$(mktemp)
+cat >"$RC_TMP" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$RC_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(command -v claude)</string>
+    <string>remote-control</string>
+    <string>--chrome</string>
+    <string>--permission-mode</string><string>auto</string>
+    <string>--name</string><string>$(scutil --get LocalHostName)</string>
+  </array>
+  <key>WorkingDirectory</key><string>$PWD</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/claude-remote-control.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/claude-remote-control.log</string>
+</dict>
+</plist>
+EOF
+if ! cmp -s "$RC_TMP" "$RC_PLIST"; then
+  mkdir -p "$(dirname "$RC_PLIST")"
+  mv "$RC_TMP" "$RC_PLIST"
+  launchctl bootout "gui/$UID/$RC_LABEL" 2>/dev/null
+  run launchctl bootstrap "gui/$UID" "$RC_PLIST"
+else
+  rm -f "$RC_TMP"
 fi
-if ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
+
+# Login items and LaunchAgents only start once someone logs in. With FileVault on (kept on
+# purpose), a restart stops at the unlock screen: unlock it over ssh from the LAN (macOS 26+;
+# Tailscale isn't up yet), which also logs in. For planned restarts: sudo fdesetup authrestart.
+# Without FileVault, automatic login does it, and it needs the password, so it's manual.
+if fdesetup isactive >/dev/null 2>&1; then
+  echo "Note: FileVault is on; after a power cut, unlock with: ssh $(scutil --get LocalHostName).local"
+elif ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
   echo "TODO: turn on automatic login (System Settings → Users & Groups), so services start after a restart."
 fi
 
