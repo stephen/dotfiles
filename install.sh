@@ -41,7 +41,9 @@ run() {
 }
 
 # Ask for sudo up front and keep it alive, so the run never stops partway for a password.
-sudo -v || exit 1
+# Skip sudo -v when sudo already works without a password (bootstrap.sh's NOPASSWD rule):
+# sudo -v still prompts if any other matching rule, like %admin ALL=(ALL) ALL, wants one.
+sudo -n true 2>/dev/null || sudo -v || exit 1
 while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
 
 # Computer name: ask for one if it's still a macOS default like "Stephen’s Mac mini" (or a
