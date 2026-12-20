@@ -110,3 +110,5 @@ eval "$(direnv hook zsh)"
 
 eval "$(fasd --init auto)"
 alias j="zz"
+
+. "$HOME/.local/bin/env"

@@ -1,7 +1,21 @@
 #!/bin/bash
+# Machine setup.
+#
+#   ./install.sh          # base: apps, mac defaults, shell, symlinks
+#   ./install.sh --home   # base + home server (Plex, homebridge, Scrypted, ssh)
+#
+# Safe to re-run. Set NONINTERACTIVE=1 to skip prompts (bootstrap.sh does).
 
 # Set the working directory to where the file is.
-cd "$(dirname "$0")" || return
+cd "$(dirname "$0")" || exit 1
+
+HOME_SERVER=
+for arg in "$@"; do
+  case $arg in
+  --home) HOME_SERVER=1 ;;
+  *) echo "usage: $0 [--home]" >&2; exit 1 ;;
+  esac
+done
 
 # Refuse to run as root: Homebrew won't install as root, and files in ~ would end up root-owned.
 # The script calls sudo itself where it needs to.
@@ -13,13 +27,42 @@ fi
 case $(uname -s) in
 Darwin) OS=darwin ;;
 Linux) OS=linux ;;
-*) echo "Unsupport OS $(uname -s)"; exit 1 ;;
+*) echo "Unsupported OS $(uname -s)"; exit 1 ;;
 esac
+
+if [[ -n $HOME_SERVER && $OS != darwin ]]; then
+  echo "--home is only supported on macOS." >&2
+  exit 1
+fi
 
 # run echoes and runs.
 run() {
   echo "$@" && "$@"
 }
+
+# Ask for sudo up front and keep it alive, so the run never stops partway for a password.
+sudo -v || exit 1
+while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
+
+# Computer name: ask for one if it's still a macOS default like "Stephen’s Mac mini" (or a
+# migrated "Stephen’s MacBook Pro", or "Mac mini (2)"). COMPUTER_NAME=<name> sets it without asking.
+if [[ $OS == darwin ]]; then
+  CURRENT_NAME=$(scutil --get ComputerName 2>/dev/null)
+  DEFAULT_NAME_RE="^(.+('|’)s )?(i?Mac|MacBook)( [A-Za-z]+)*( \([0-9]+\))?$"
+  if [[ -z ${COMPUTER_NAME:-} && ( -z $CURRENT_NAME || $CURRENT_NAME =~ $DEFAULT_NAME_RE ) ]]; then
+    if [[ -n ${NONINTERACTIVE:-} ]]; then
+      echo "TODO: computer name is still the default (\"$CURRENT_NAME\"); re-run with COMPUTER_NAME=<name>."
+    else
+      read -r -p "Name this computer (currently \"$CURRENT_NAME\"): " COMPUTER_NAME
+    fi
+  fi
+  if [[ -n ${COMPUTER_NAME:-} && $COMPUTER_NAME != "$CURRENT_NAME" ]]; then
+    LOCAL_NAME=$(printf %s "$COMPUTER_NAME" | tr ' ' '-' | tr -cd 'A-Za-z0-9-')
+    run sudo scutil --set ComputerName "$COMPUTER_NAME"
+    run sudo scutil --set LocalHostName "$LOCAL_NAME" # <name>.local over mDNS
+    run sudo scutil --set HostName "$LOCAL_NAME"
+  fi
+fi
 
 # Accept the Xcode license early; until it's accepted, git, clang and brew builds fail.
 # Only full Xcode has a license (xcodebuild fails with just the command line tools).
@@ -70,13 +113,23 @@ defaults write -g NSWindowShouldDragOnGesture -bool true
 defaults write -g InitialKeyRepeat -int 10
 defaults write -g KeyRepeat -int 1
 
-# Dock
+# Dock: empty (no apps, no folder stacks), autohide, no recent apps.
 defaults write com.apple.dock persistent-apps -array
+defaults write com.apple.dock persistent-others -array
 defaults write com.apple.dock autohide -bool true
-defaults write com.apple.dock show-recents -bool FALSE
+defaults write com.apple.dock show-recents -bool false
+
+# Finder: new windows open to home instead of Recents; list view by default.
+# (Folders that already remember a view keep it.)
+defaults write com.apple.finder NewWindowTarget -string PfHm
+defaults write com.apple.finder NewWindowTargetPath -string "file://$HOME/"
+defaults write com.apple.finder FXPreferredViewStyle -string Nlsv
 
 # Keyboard
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 3 # Support tabbing between any controls.
+
+# Dock and Finder only pick up their settings on restart.
+killall Dock Finder 2>/dev/null
 
 # brew installation will also add basic xcode tools (git).
 echo Checking if brew installed...
@@ -124,7 +177,7 @@ run brew bundle -v --file=- <<-EOF
   brew "jq"
   brew "mas"
   brew "coreutils"
-  cask "docker"
+  cask "docker-desktop"
   cask "lunar"
   cask "shifty"
   brew "ctop"
@@ -132,9 +185,11 @@ run brew bundle -v --file=- <<-EOF
   cask "visual-studio-code"
   cask "rectangle"
   cask "iterm2"
-  cask "flux"
+  cask "flux-app"
   cask "ngrok"
   cask "licecap"
+  cask "steermouse"
+  cask "cursorsense"
 EOF
 
 echo Installing apps from Mac App Store...
@@ -150,6 +205,7 @@ curl -fsSL https://pkgs.tailscale.com/stable/debian/buster.list | sudo tee /etc/
 
 run sudo apt-get update
 run sudo apt-get install -y \
+  git \
   mosh \
   zsh \
   tmux \
@@ -158,14 +214,29 @@ run sudo apt-get install -y \
 
 esac
 
+# A tarball download has no .git; now that git is installed, turn it into a real checkout.
+if [[ ! -d .git ]]; then
+  echo Converting into a git checkout...
+  git init -q -b master
+  git remote add origin https://github.com/stephen/dotfiles.git
+  git remote set-url --push origin git@github.com:stephen/dotfiles.git # push over ssh
+  git fetch -q origin master
+  git reset -q origin/master # keeps local changes as uncommitted diffs
+  git branch -q --set-upstream-to=origin/master
+fi
 
 if [[ ! -d ~/.oh-my-zsh ]]; then
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
-  chsh -s $(which zsh)
+fi
+# sudo chsh doesn't prompt for the user's password the way plain chsh does.
+if [[ $(basename "$SHELL") != zsh ]]; then
+  run sudo chsh -s "$(which zsh)" "$USER"
 fi
 
 echo Installing fzf...
-git clone --depth 1 https://github.com/junegunn/fzf.git ~/.fzf
+if [[ ! -d ~/.fzf ]]; then
+  git clone --depth 1 https://github.com/junegunn/fzf.git ~/.fzf
+fi
 ~/.fzf/install --all
 
 echo Installing uv...
@@ -182,7 +253,16 @@ darwin)
 run ln -fsv "$(greadlink -f ./configs/com.knollsoft.Rectangle.plist)" ~/Library/Preferences/
 run ln -fsv "$(greadlink -f .gitconfig)" ~
 run ln -fsv "$(greadlink -f ./configs/.zshrc)" ~
-run ln -fsv "$(greadlink -f ./bin)" ~/bin-dotfiles
+# -n: replace an existing link to a directory instead of creating a link inside it.
+run ln -fsnv "$(greadlink -f ./bin)" ~/bin-dotfiles
+
+# SteerMouse + CursorSense share one settings file, keyed by each device's vendor/product id.
+# Copied rather than symlinked (the apps rewrite it), and only if there's no local one yet.
+SM_DIR="$HOME/Library/Application Support/SteerMouse & CursorSense"
+if [[ -f ./configs/Device.smsetting ]]; then
+  mkdir -p "$SM_DIR"
+  run cp -nv ./configs/Device.smsetting "$SM_DIR/Device.smsetting"
+fi
 
 if ! which fasd >/dev/null 2>&1; then
   git clone --depth 1 https://github.com/clvv/fasd.git ~/.fasd-src
@@ -196,9 +276,59 @@ fi
 linux)
 
 run ln -fsv "$(readlink -f .gitconfig)" ~
-run ln -fsv "$(readlink -f ./bin-dotfiles)" ~
+run ln -fsnv "$(readlink -f ./bin)" ~/bin-dotfiles
 
 run git remote remove origin
 run git remote add origin git@github.com:stephen/dotfiles.git
 
 esac
+
+if [[ -z $HOME_SERVER ]]; then
+  echo Done.
+  exit 0
+fi
+
+###############################################################################
+# Home server (--home)
+###############################################################################
+
+echo Installing home server apps from homebrew...
+run brew bundle -v --file=- <<-EOF
+  cask "plex-media-server"
+EOF
+
+# homebridge (brew's node has a user-writable global prefix, so no sudo for npm)
+run npm install -g --unsafe-perm homebridge homebridge-config-ui-x
+run sudo hb-service install
+
+# ring needs ffmpeg with fdk-aac; homebridge-ring brings its own static build
+# (ffmpeg-for-homebridge, via @homebridge/camera-utils), so no brew ffmpeg needed.
+run npm install -g --unsafe-perm homebridge-ring
+run npm install -g --unsafe-perm homebridge-xiaomi-roborock-vacuum@latest
+
+# scrypted (cameras -> HomeKit, etc.), installed natively as a launch agent with Scrypted's
+# own mac installer, not in Docker: HomeKit needs host networking, which Docker on mac lacks.
+# Safe to re-run; it reinstalls and restarts the service. Web UI: https://localhost:10443
+curl -fsSL https://raw.githubusercontent.com/koush/scrypted/main/install/local/install-scrypted-dependencies-mac.sh | bash
+
+# setup ssh
+# systemsetup needs Full Disk Access for the terminal running this script.
+if ! sudo systemsetup -getremotelogin 2>/dev/null | grep -q 'On'; then
+  if [[ -z ${NONINTERACTIVE:-} ]]; then
+    open "x-apple.systempreferences:com.apple.preference.security"
+    read -r -p "Turn on full disk access for this terminal to enable ssh access. Press enter to continue..."
+  fi
+  run sudo systemsetup -setremotelogin on ||
+    echo "TODO: give this terminal Full Disk Access, then run: sudo systemsetup -setremotelogin on"
+fi
+
+# shell for ssh
+run ln -fsv "$(greadlink -f ./configs/robbyrussell-remote.zsh-theme)" ~/.oh-my-zsh/themes/robbyrussell-remote.zsh-theme
+
+# ~/.zshrc is symlinked into this repo, so per-machine settings go in ~/.zshrc.local.
+touch ~/.zshrc.local
+if ! grep -q '^ZSH_THEME=' ~/.zshrc.local; then
+  echo 'ZSH_THEME="robbyrussell-remote"' >> ~/.zshrc.local
+fi
+
+echo Done.
