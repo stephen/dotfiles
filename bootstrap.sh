@@ -99,6 +99,19 @@ if [[ $TARGET == *--home* ]] && ! sudo systemsetup -getremotelogin 2>/dev/null |
   fi
 fi
 
+# Server (home): restarts must come back unattended. FileVault blocks that at the unlock screen,
+# and LaunchAgents/login items need automatic login. Both need the password, so do them now.
+if [[ $TARGET == *--home* ]]; then
+  if fdesetup isactive >/dev/null 2>&1; then
+    open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+    read -r -p "Server: turn off FileVault (Privacy & Security → FileVault), then press enter... "
+  fi
+  if ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
+    open "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension"
+    read -r -p "Server: set Automatically log in as → $USER (Users & Groups), then press enter... "
+  fi
+fi
+
 echo "All set: handing off to Claude. Log in if it asks; after that you can walk away."
 
 # NONINTERACTIVE: the install scripts and Homebrew's installer skip prompts.

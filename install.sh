@@ -303,16 +303,21 @@ fi
 echo Installing home server apps from homebrew...
 run brew bundle -v --file=- <<-EOF
   cask "plex-media-server"
+  cask "claude"
 EOF
 
-# homebridge (brew's node has a user-writable global prefix, so no sudo for npm)
-run npm install -g --unsafe-perm homebridge homebridge-config-ui-x
+# homebridge (brew's node has a user-writable global prefix, so no sudo for npm).
+# npm 11 skips dependencies' install scripts unless allowed: node-pty is the UI's terminal, the
+# temperature sensors feed its stats, and ffmpeg-for-homebridge downloads the ffmpeg ring needs.
+# (@scarf/scarf is telemetry; left out.)
+NPM_ALLOW=--allow-scripts=@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor,ffmpeg-for-homebridge,protobufjs
+run npm install -g "$NPM_ALLOW" homebridge homebridge-config-ui-x
 run sudo hb-service install
 
 # ring needs ffmpeg with fdk-aac; homebridge-ring brings its own static build
 # (ffmpeg-for-homebridge, via @homebridge/camera-utils), so no brew ffmpeg needed.
-run npm install -g --unsafe-perm homebridge-ring
-run npm install -g --unsafe-perm homebridge-xiaomi-roborock-vacuum@latest
+run npm install -g "$NPM_ALLOW" homebridge-ring
+run npm install -g "$NPM_ALLOW" homebridge-xiaomi-roborock-vacuum@latest
 
 # scrypted (cameras -> HomeKit, etc.), installed natively as a launch agent with Scrypted's
 # own mac installer, not in Docker: HomeKit needs host networking, which Docker on mac lacks.
@@ -328,6 +333,25 @@ if ! sudo systemsetup -getremotelogin 2>/dev/null | grep -q 'On'; then
   fi
   run sudo systemsetup -setremotelogin on ||
     echo "TODO: give this terminal Full Disk Access, then run: sudo systemsetup -setremotelogin on"
+fi
+
+# Always on: come back by itself after a restart or power cut and start everything.
+# Power-on after a power failure is in the base setup (pmset autorestart).
+run sudo pmset -a sleep 0 womp 1 # never sleep; wake for network access
+# homebridge is a LaunchDaemon and Scrypted a LaunchAgent; these are apps, so login items.
+for app in "Plex Media Server" "Claude" "Google Chrome"; do
+  if [[ -d "/Applications/$app.app" ]] &&
+    ! osascript -e 'tell application "System Events" to get the name of every login item' | grep -q "$app"; then
+    run osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"/Applications/$app.app\", hidden:true}"
+  fi
+done
+# Login items and LaunchAgents only start once someone logs in, and FileVault stops a restart
+# at the unlock screen. Both need the user's password, so they're manual.
+if fdesetup isactive >/dev/null 2>&1; then
+  echo "TODO: turn off FileVault (System Settings → Privacy & Security), or a restart waits at the unlock screen."
+fi
+if ! defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1; then
+  echo "TODO: turn on automatic login (System Settings → Users & Groups), so services start after a restart."
 fi
 
 # shell for ssh
